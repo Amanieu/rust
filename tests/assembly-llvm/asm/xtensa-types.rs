@@ -35,6 +35,12 @@ macro_rules! check_general_reg {
     ($func:ident $in_ty:ident:$out_ty:ident $class:ident $mov:literal) => {
         #[no_mangle]
         pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " {}, {}"),
+                out($class) _uninit,
+                in($class) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(concat!($mov, " {}, {}"), out($class) y, in($class) x);
             y
@@ -79,6 +85,12 @@ macro_rules! check_explicit_reg {
     ($func:ident $in_ty:ident:$out_ty:ident $reg:tt $mov:literal) => {
         #[no_mangle]
         pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " ", $reg, ", ", $reg),
+                lateout($reg) _uninit,
+                in($reg) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(concat!($mov, " ", $reg, ", ", $reg), lateout($reg) y, in($reg) x);
             y
@@ -245,3 +257,10 @@ check_breg_clobber!(b7_clobber "b7");
 // CHECK: andb b15, b15, b15
 // CHECK: #NO_APP
 check_breg_clobber!(b15_clobber "b15");
+
+// FIXME: This requires LLVM 24
+// LLVM24-LABEL: freg_f32:
+// LLVM24: #APP
+// LLVM24: mov.s f{{[0-9]+}}, f{{[0-9]+}}
+// LLVM24: #NO_APP
+// check_general_reg!(freg_f32 f32 freg "mov.s");

@@ -823,6 +823,14 @@ fn reg_to_llvm(reg: InlineAsmRegOrRegClass, layout: Option<&TyAndLayout<'_>>) ->
                 // in inline assembly.
                 // We can make this branch fallthrough again for LLVM 23+ when https://github.com/llvm/llvm-project/pull/225746 gets released.
                 "{lr}".to_string()
+            } else if let InlineAsmReg::M68k(reg) = reg {
+                // LLVM names the byte and word subregisters bd0, wd0, wa0, etc.
+                let prefix = match layout.map(|layout| layout.size.bytes()) {
+                    Some(1) => "b",
+                    Some(2) => "w",
+                    _ => "",
+                };
+                format!("{{{prefix}{}}}", reg.name())
             } else if let InlineAsmReg::Sparc(reg) = reg
                 && let Some(num) = reg.dreg_number()
             {
@@ -930,7 +938,7 @@ fn reg_to_llvm(reg: InlineAsmRegOrRegClass, layout: Option<&TyAndLayout<'_>>) ->
             M68k(M68kInlineAsmRegClass::reg_addr) => "a",
             M68k(M68kInlineAsmRegClass::reg_data) => "d",
             CSKY(CSKYInlineAsmRegClass::reg) => "r",
-            CSKY(CSKYInlineAsmRegClass::freg) => "f",
+            CSKY(CSKYInlineAsmRegClass::freg) => "v",
             SpirV(SpirVInlineAsmRegClass::reg) => bug!("LLVM backend does not support SPIR-V"),
             Err => unreachable!(),
         }
@@ -1049,6 +1057,14 @@ fn modifier_to_llvm(
         M68k(_) => None,
         CSKY(_) => None,
         Err => unreachable!(),
+    }
+}
+
+fn loongarch_vector_reg_bytes(class: LoongArchInlineAsmRegClass) -> u64 {
+    match class {
+        LoongArchInlineAsmRegClass::vreg => 16,
+        LoongArchInlineAsmRegClass::xreg => 32,
+        _ => unreachable!(),
     }
 }
 
@@ -1252,8 +1268,9 @@ fn llvm_fixup_input<'ll, 'tcx>(
                 | X86InlineAsmRegClass::zmm_reg,
             ),
             BackendRepr::Scalar(s),
-        ) if bx.sess().asm_arch == Some(InlineAsmArch::X86)
-            && s.primitive() == Primitive::Float(Float::F128) =>
+        ) if matches!(s.primitive(), Primitive::Int(Integer::I128, _))
+            || (bx.sess().asm_arch == Some(InlineAsmArch::X86)
+                && s.primitive() == Primitive::Float(Float::F128)) =>
         {
             bx.bitcast(value, bx.type_vector(bx.type_i32(), 4))
         }
@@ -1288,13 +1305,14 @@ fn llvm_fixup_input<'ll, 'tcx>(
         (
             Arm(ArmInlineAsmRegClass::sreg | ArmInlineAsmRegClass::sreg_low16),
             BackendRepr::Scalar(s),
-        ) => {
-            if let Primitive::Int(Integer::I32, _) = s.primitive() {
-                bx.bitcast(value, bx.cx.type_f32())
-            } else {
-                value
+        ) => match s.primitive() {
+            Primitive::Pointer(_) => {
+                let bits = bx.ptrtoint(value, bx.type_i32());
+                bx.bitcast(bits, bx.type_f32())
             }
-        }
+            Primitive::Int(Integer::I32, _) => bx.bitcast(value, bx.type_f32()),
+            _ => value,
+        },
         (
             Arm(
                 ArmInlineAsmRegClass::dreg
@@ -1324,6 +1342,23 @@ fn llvm_fixup_input<'ll, 'tcx>(
             && element.primitive() == Primitive::Float(Float::F16) =>
         {
             bx.bitcast(value, bx.type_vector(bx.type_i16(), count))
+        }
+        (
+            LoongArch(
+                class @ (LoongArchInlineAsmRegClass::vreg | LoongArchInlineAsmRegClass::xreg),
+            ),
+            _,
+        ) => {
+            // LLVM chooses the register class for the 'f' constraint from the operand type.
+            // Put a narrow operand in the low bits of a full-width LSX or LASX vector.
+            let bytes = loongarch_vector_reg_bytes(class);
+            if layout.size.bytes() < bytes {
+                let bits = bx.type_ix(layout.size.bits());
+                let lanes = bx.type_vector(bits, bytes / layout.size.bytes());
+                let low = bx.bitcast(value, bits);
+                value = bx.insert_element(bx.const_undef(lanes), low, bx.const_i32(0));
+            }
+            bx.bitcast(value, bx.type_vector(bx.type_i32(), bytes / 4))
         }
         (LoongArch(LoongArchInlineAsmRegClass::freg), BackendRepr::Scalar(s))
             if s.primitive() == Primitive::Float(Float::F16) =>
@@ -1449,10 +1484,11 @@ fn llvm_fixup_output<'ll, 'tcx>(
                 | X86InlineAsmRegClass::zmm_reg,
             ),
             BackendRepr::Scalar(s),
-        ) if bx.sess().asm_arch == Some(InlineAsmArch::X86)
-            && s.primitive() == Primitive::Float(Float::F128) =>
+        ) if matches!(s.primitive(), Primitive::Int(Integer::I128, _))
+            || (bx.sess().asm_arch == Some(InlineAsmArch::X86)
+                && s.primitive() == Primitive::Float(Float::F128)) =>
         {
-            bx.bitcast(value, bx.type_f128())
+            bx.bitcast(value, layout.llvm_type(bx.cx))
         }
         (
             X86(
@@ -1481,13 +1517,14 @@ fn llvm_fixup_output<'ll, 'tcx>(
         (
             Arm(ArmInlineAsmRegClass::sreg | ArmInlineAsmRegClass::sreg_low16),
             BackendRepr::Scalar(s),
-        ) => {
-            if let Primitive::Int(Integer::I32, _) = s.primitive() {
-                bx.bitcast(value, bx.cx.type_i32())
-            } else {
-                value
+        ) => match s.primitive() {
+            Primitive::Pointer(_) => {
+                let bits = bx.bitcast(value, bx.type_i32());
+                bx.inttoptr(bits, layout.llvm_type(bx.cx))
             }
-        }
+            Primitive::Int(Integer::I32, _) => bx.bitcast(value, bx.type_i32()),
+            _ => value,
+        },
         (
             Arm(
                 ArmInlineAsmRegClass::dreg
@@ -1517,6 +1554,21 @@ fn llvm_fixup_output<'ll, 'tcx>(
             && element.primitive() == Primitive::Float(Float::F16) =>
         {
             bx.bitcast(value, bx.type_vector(bx.type_f16(), count))
+        }
+        (
+            LoongArch(
+                class @ (LoongArchInlineAsmRegClass::vreg | LoongArchInlineAsmRegClass::xreg),
+            ),
+            _,
+        ) => {
+            let bytes = loongarch_vector_reg_bytes(class);
+            if layout.size.bytes() < bytes {
+                let lanes =
+                    bx.type_vector(bx.type_ix(layout.size.bits()), bytes / layout.size.bytes());
+                value = bx.bitcast(value, lanes);
+                value = bx.extract_element(value, bx.const_i32(0));
+            }
+            bx.bitcast(value, layout.llvm_type(bx.cx))
         }
         (LoongArch(LoongArchInlineAsmRegClass::freg), BackendRepr::Scalar(s))
             if s.primitive() == Primitive::Float(Float::F16) =>
@@ -1627,8 +1679,9 @@ fn llvm_fixup_output_type<'ll, 'tcx>(
                 | X86InlineAsmRegClass::zmm_reg,
             ),
             BackendRepr::Scalar(s),
-        ) if cx.sess().asm_arch == Some(InlineAsmArch::X86)
-            && s.primitive() == Primitive::Float(Float::F128) =>
+        ) if matches!(s.primitive(), Primitive::Int(Integer::I128, _))
+            || (cx.sess().asm_arch == Some(InlineAsmArch::X86)
+                && s.primitive() == Primitive::Float(Float::F128)) =>
         {
             cx.type_vector(cx.type_i32(), 4)
         }
@@ -1657,7 +1710,7 @@ fn llvm_fixup_output_type<'ll, 'tcx>(
             Arm(ArmInlineAsmRegClass::sreg | ArmInlineAsmRegClass::sreg_low16),
             BackendRepr::Scalar(s),
         ) => {
-            if let Primitive::Int(Integer::I32, _) = s.primitive() {
+            if let Primitive::Int(Integer::I32, _) | Primitive::Pointer(_) = s.primitive() {
                 cx.type_f32()
             } else {
                 layout.llvm_type(cx)
@@ -1693,6 +1746,12 @@ fn llvm_fixup_output_type<'ll, 'tcx>(
         {
             cx.type_vector(cx.type_i16(), count)
         }
+        (
+            LoongArch(
+                class @ (LoongArchInlineAsmRegClass::vreg | LoongArchInlineAsmRegClass::xreg),
+            ),
+            _,
+        ) => cx.type_vector(cx.type_i32(), loongarch_vector_reg_bytes(class) / 4),
         (LoongArch(LoongArchInlineAsmRegClass::freg), BackendRepr::Scalar(s))
             if s.primitive() == Primitive::Float(Float::F16) =>
         {

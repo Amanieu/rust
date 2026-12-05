@@ -1,9 +1,10 @@
 //@ add-minicore
 //@ assembly-output: emit-asm
+//@ compile-flags: -Zmerge-functions=disabled
 //@ compile-flags: --target m68k-unknown-linux-gnu
 //@ needs-llvm-components: m68k
 
-#![feature(no_core, asm_experimental_arch)]
+#![feature(asm_nonnull_inputs, no_core, asm_experimental_arch)]
 #![crate_type = "rlib"]
 #![no_core]
 #![allow(non_camel_case_types)]
@@ -12,13 +13,37 @@ extern crate minicore;
 use minicore::*;
 
 type ptr = *const u64;
+type nonnull = NonNull<u64>;
 
 macro_rules! check {
-    ($func:ident $ty:ident $class:ident $mov:literal) => {
+    ($func:ident $ty:ident $reg:tt $mov:literal) => {
+        check!($func $ty:$ty $reg $mov);
+    };
+    ($func:ident $in_ty:ident:$out_ty:ident $class:ident $mov:literal) => {
         #[no_mangle]
-        pub unsafe fn $func(x: $ty) -> $ty {
+        pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " {}, {};"),
+                out($class) _uninit,
+                in($class) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(concat!($mov, " {}, {};"), out($class) y, in($class) x);
+            y
+        }
+    };
+    ($func:ident $in_ty:ident:$out_ty:ident $reg:tt $mov:literal) => {
+        #[no_mangle]
+        pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " %", $reg, ", %", $reg),
+                lateout($reg) _uninit,
+                in($reg) MaybeUninit::<$in_ty>::uninit()
+            );
+            let y;
+            asm!(concat!($mov, " %", $reg, ", %", $reg), lateout($reg) y, in($reg) x);
             y
         }
     };
@@ -42,6 +67,18 @@ check!(reg_data_i16 i16 reg_data "move.w");
 // CHECK: ;NO_APP
 check!(reg_data_i32 i32 reg_data "move.l");
 
+// CHECK-LABEL: reg_data_ptr:
+// CHECK: ;APP
+// CHECK: move.l %d{{[0-9]}}, %d{{[0-9]}}
+// CHECK: ;NO_APP
+check!(reg_data_ptr ptr reg_data "move.l");
+
+// CHECK-LABEL: reg_data_nonnull:
+// CHECK: ;APP
+// CHECK: move.l %d{{[0-9]}}, %d{{[0-9]}}
+// CHECK: ;NO_APP
+check!(reg_data_nonnull nonnull:ptr reg_data "move.l");
+
 // CHECK-LABEL: reg_addr_i16:
 // CHECK: ;APP
 // CHECK: move.w %a{{[0-9]}}, %a{{[0-9]}}
@@ -54,6 +91,18 @@ check!(reg_addr_i16 i16 reg_addr "move.w");
 // CHECK: ;NO_APP
 check!(reg_addr_i32 i32 reg_addr "move.l");
 
+// CHECK-LABEL: reg_addr_ptr:
+// CHECK: ;APP
+// CHECK: move.l %a{{[0-9]}}, %a{{[0-9]}}
+// CHECK: ;NO_APP
+check!(reg_addr_ptr ptr reg_addr "move.l");
+
+// CHECK-LABEL: reg_addr_nonnull:
+// CHECK: ;APP
+// CHECK: move.l %a{{[0-9]}}, %a{{[0-9]}}
+// CHECK: ;NO_APP
+check!(reg_addr_nonnull nonnull:ptr reg_addr "move.l");
+
 // CHECK-LABEL: reg_i16:
 // CHECK: ;APP
 // CHECK: move.w %{{[da][0-9]}}, %{{[da][0-9]}}
@@ -65,3 +114,69 @@ check!(reg_i16 i16 reg "move.w");
 // CHECK: move.l %{{[da][0-9]}}, %{{[da][0-9]}}
 // CHECK: ;NO_APP
 check!(reg_i32 i32 reg "move.l");
+
+// CHECK-LABEL: reg_ptr:
+// CHECK: ;APP
+// CHECK: move.l %{{[da][0-9]}}, %{{[da][0-9]}}
+// CHECK: ;NO_APP
+check!(reg_ptr ptr reg "move.l");
+
+// CHECK-LABEL: reg_nonnull:
+// CHECK: ;APP
+// CHECK: move.l %{{[da][0-9]}}, %{{[da][0-9]}}
+// CHECK: ;NO_APP
+check!(reg_nonnull nonnull:ptr reg "move.l");
+
+// CHECK-LABEL: d0_i8:
+// CHECK: ;APP
+// CHECK: move.b %d0, %d0
+// CHECK: ;NO_APP
+check!(d0_i8 i8 "d0" "move.b");
+
+// CHECK-LABEL: d0_i16:
+// CHECK: ;APP
+// CHECK: move.w %d0, %d0
+// CHECK: ;NO_APP
+check!(d0_i16 i16 "d0" "move.w");
+
+// CHECK-LABEL: d0_i32:
+// CHECK: ;APP
+// CHECK: move.l %d0, %d0
+// CHECK: ;NO_APP
+check!(d0_i32 i32 "d0" "move.l");
+
+// CHECK-LABEL: d0_ptr:
+// CHECK: ;APP
+// CHECK: move.l %d0, %d0
+// CHECK: ;NO_APP
+check!(d0_ptr ptr "d0" "move.l");
+
+// CHECK-LABEL: d0_nonnull:
+// CHECK: ;APP
+// CHECK: move.l %d0, %d0
+// CHECK: ;NO_APP
+check!(d0_nonnull nonnull:ptr "d0" "move.l");
+
+// CHECK-LABEL: a0_i16:
+// CHECK: ;APP
+// CHECK: move.w %a0, %a0
+// CHECK: ;NO_APP
+check!(a0_i16 i16 "a0" "move.w");
+
+// CHECK-LABEL: a0_i32:
+// CHECK: ;APP
+// CHECK: move.l %a0, %a0
+// CHECK: ;NO_APP
+check!(a0_i32 i32 "a0" "move.l");
+
+// CHECK-LABEL: a0_ptr:
+// CHECK: ;APP
+// CHECK: move.l %a0, %a0
+// CHECK: ;NO_APP
+check!(a0_ptr ptr "a0" "move.l");
+
+// CHECK-LABEL: a0_nonnull:
+// CHECK: ;APP
+// CHECK: move.l %a0, %a0
+// CHECK: ;NO_APP
+check!(a0_nonnull nonnull:ptr "a0" "move.l");

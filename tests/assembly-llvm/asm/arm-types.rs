@@ -2,7 +2,6 @@
 //@ revisions: base d32 neon
 //@ assembly-output: emit-asm
 //@ compile-flags: --target armv7-unknown-linux-gnueabihf
-//@ compile-flags: -C opt-level=0
 //@ compile-flags: -Zmerge-functions=disabled
 //@[d32] compile-flags: -C target-feature=+d32
 //@[neon] compile-flags: -C target-feature=+neon --cfg d32
@@ -49,6 +48,7 @@ pub unsafe fn sym_static() {
 // CHECK: push {{.*}}lr
 // CHECK: @APP
 // CHECK: @NO_APP
+#[no_mangle]
 pub unsafe fn issue_82052() {
     asm!("", out("r14") _);
 }
@@ -60,6 +60,12 @@ macro_rules! check {
     ($func:ident $in_ty:ident:$out_ty:ident $class:ident $mov:literal) => {
         #[no_mangle]
         pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " {}, {}"),
+                out($class) _uninit,
+                in($class) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(concat!($mov, " {}, {}"), out($class) y, in($class) x);
             y
@@ -74,6 +80,12 @@ macro_rules! check_reg {
     ($func:ident $in_ty:ident:$out_ty:ident $reg:tt $mov:literal) => {
         #[no_mangle]
         pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " ", $reg, ", ", $reg),
+                lateout($reg) _uninit,
+                in($reg) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(concat!($mov, " ", $reg, ", ", $reg), lateout($reg) y, in($reg) x);
             y
@@ -170,6 +182,18 @@ check!(sreg_low16_f16 f16 sreg_low16 "vmov.f32");
 // CHECK: vmov.f32 s{{[0-9]+}}, s{{[0-9]+}}
 // CHECK: @NO_APP
 check!(sreg_low16_f32 f32 sreg_low16 "vmov.f32");
+
+// CHECK-LABEL: sreg_low16_ptr:
+// CHECK: @APP
+// CHECK: vmov.f32 s{{[0-9]+}}, s{{[0-9]+}}
+// CHECK: @NO_APP
+check!(sreg_low16_ptr ptr sreg_low16 "vmov.f32");
+
+// CHECK-LABEL: sreg_low16_nonnull:
+// CHECK: @APP
+// CHECK: vmov.f32 s{{[0-9]+}}, s{{[0-9]+}}
+// CHECK: @NO_APP
+check!(sreg_low16_nonnull nonnull:ptr sreg_low16 "vmov.f32");
 
 // d32-LABEL: dreg_i64:
 // d32: @APP
@@ -532,6 +556,18 @@ check_reg!(s0_ptr ptr "s0" "vmov.f32");
 // CHECK: vmov.f32 s0, s0
 // CHECK: @NO_APP
 check_reg!(s0_nonnull nonnull:ptr "s0" "vmov.f32");
+
+// CHECK-LABEL: s16_ptr:
+// CHECK: @APP
+// CHECK: vmov.f32 s16, s16
+// CHECK: @NO_APP
+check_reg!(s16_ptr ptr "s16" "vmov.f32");
+
+// CHECK-LABEL: s16_nonnull:
+// CHECK: @APP
+// CHECK: vmov.f32 s16, s16
+// CHECK: @NO_APP
+check_reg!(s16_nonnull nonnull:ptr "s16" "vmov.f32");
 
 // FIXME(#126797): "d0" should work with `i64` and `f64` even when `d32` is disabled.
 // d32-LABEL: d0_i64:

@@ -40,6 +40,12 @@ macro_rules! check {
     ($func:ident, $in_ty:ty:$out_ty:ty, $class:ident, $mov:literal) => {
         #[unsafe(no_mangle)]
         pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov," {}, {}"),
+                in($class) MaybeUninit::<$in_ty>::uninit(),
+                out($class) _uninit
+            );
             let y;
             asm!(concat!($mov," {}, {}"), in($class) x, out($class) y);
             y
@@ -49,8 +55,17 @@ macro_rules! check {
 
 macro_rules! check_reg {
     ($func:ident, $ty:ty, $reg:tt, $mov:literal) => {
+        check_reg!($func, $ty:$ty, $reg, $mov);
+    };
+    ($func:ident, $in_ty:ty:$out_ty:ty, $reg:tt, $mov:literal) => {
         #[unsafe(no_mangle)]
-        pub unsafe fn $func(x: $ty) -> $ty {
+        pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " %", $reg, ", %", $reg),
+                in($reg) MaybeUninit::<$in_ty>::uninit(),
+                lateout($reg) _uninit
+            );
             let y;
             asm!(concat!($mov, " %", $reg, ", %", $reg), in($reg) x, lateout($reg) y);
             y
@@ -59,6 +74,12 @@ macro_rules! check_reg {
     ($func:ident, $ty:ty, $reg:tt, $asm_reg:tt, $mov:literal) => {
         #[unsafe(no_mangle)]
         pub unsafe fn $func(x: $ty) -> $ty {
+            let _uninit: MaybeUninit<$ty>;
+            asm!(
+                concat!($mov, " %", $asm_reg, ", %", $asm_reg),
+                in($reg) MaybeUninit::<$ty>::uninit(),
+                lateout($reg) _uninit
+            );
             let y;
             asm!(concat!($mov, " %", $asm_reg, ", %", $asm_reg), in($reg) x, lateout($reg) y);
             y
@@ -139,6 +160,18 @@ check_reg!(o0_i16, i16, "o0", "mov");
 // CHECK-NEXT: mov %o0, %o0
 // CHECK-NEXT: !NO_APP
 check_reg!(o0_i32, i32, "o0", "mov");
+
+// CHECK-LABEL: o0_ptr:
+// CHECK: !APP
+// CHECK-NEXT: mov %o0, %o0
+// CHECK-NEXT: !NO_APP
+check_reg!(o0_ptr, ptr, "o0", "mov");
+
+// CHECK-LABEL: o0_nonnull:
+// CHECK: !APP
+// CHECK-NEXT: mov %o0, %o0
+// CHECK-NEXT: !NO_APP
+check_reg!(o0_nonnull, nonnull:ptr, "o0", "mov");
 
 // FIXME: should be allowed for sparcv8plus but not yet supported in LLVM
 // sparc64-LABEL: o0_i64:

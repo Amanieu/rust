@@ -123,6 +123,12 @@ macro_rules! check {
         #[no_mangle]
         pub unsafe fn $func(inp: &$in_ty, out: &mut $out_ty) {
             let x = *inp;
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " {:", $modifier, "}, {:", $modifier, "}"),
+                out($class) _uninit,
+                in($class) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(
                 concat!($mov, " {:", $modifier, "}, {:", $modifier, "}"),
@@ -162,6 +168,12 @@ macro_rules! check_reg {
         #[no_mangle]
         pub unsafe fn $func(inp: &$in_ty, out: &mut $out_ty) {
             let x = *inp;
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " ", $reg, ", ", $reg),
+                lateout($reg) _uninit,
+                in($reg) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(concat!($mov, " ", $reg, ", ", $reg), lateout($reg) y, in($reg) x);
             *out = y;
@@ -292,15 +304,15 @@ check!(vreg_f128 f128 vreg "fmov" "s");
 
 // CHECK-LABEL: {{("#)?}}vreg_ptr{{"?}}
 // CHECK: //APP
-// CHECK: fmov s{{[0-9]+}}, s{{[0-9]+}}
+// CHECK: fmov d{{[0-9]+}}, d{{[0-9]+}}
 // CHECK: //NO_APP
-check!(vreg_ptr ptr vreg "fmov" "s");
+check!(vreg_ptr ptr vreg "fmov" "d");
 
 // CHECK-LABEL: {{("#)?}}vreg_nonnull{{"?}}
 // CHECK: //APP
-// CHECK: fmov s{{[0-9]+}}, s{{[0-9]+}}
+// CHECK: fmov d{{[0-9]+}}, d{{[0-9]+}}
 // CHECK: //NO_APP
-check!(vreg_nonnull nonnull:ptr vreg "fmov" "s");
+check!(vreg_nonnull nonnull:ptr vreg "fmov" "d");
 
 // CHECK-LABEL: {{("#)?}}vreg_i8x8{{"?}}
 // CHECK: //APP
@@ -398,6 +410,12 @@ check!(vreg_low16_i8 i8 vreg_low16 "fmov" "s");
 // CHECK: //NO_APP
 check!(vreg_low16_i16 i16 vreg_low16 "fmov" "s");
 
+// CHECK-LABEL: {{("#)?}}vreg_low16_i32{{"?}}
+// CHECK: //APP
+// CHECK: fmov s{{[0-9]+}}, s{{[0-9]+}}
+// CHECK: //NO_APP
+check!(vreg_low16_i32 i32 vreg_low16 "fmov" "s");
+
 // CHECK-LABEL: {{("#)?}}vreg_low16_f16{{"?}}
 // CHECK: //APP
 // CHECK: fmov s{{[0-9]+}}, s{{[0-9]+}}
@@ -430,15 +448,15 @@ check!(vreg_low16_f128 f128 vreg_low16 "fmov" "s");
 
 // CHECK-LABEL: {{("#)?}}vreg_low16_ptr{{"?}}
 // CHECK: //APP
-// CHECK: fmov s{{[0-9]+}}, s{{[0-9]+}}
+// CHECK: fmov d{{[0-9]+}}, d{{[0-9]+}}
 // CHECK: //NO_APP
-check!(vreg_low16_ptr ptr vreg_low16 "fmov" "s");
+check!(vreg_low16_ptr ptr vreg_low16 "fmov" "d");
 
 // CHECK-LABEL: {{("#)?}}vreg_low16_nonnull{{"?}}
 // CHECK: //APP
-// CHECK: fmov s{{[0-9]+}}, s{{[0-9]+}}
+// CHECK: fmov d{{[0-9]+}}, d{{[0-9]+}}
 // CHECK: //NO_APP
-check!(vreg_low16_nonnull nonnull:ptr vreg_low16 "fmov" "s");
+check!(vreg_low16_nonnull nonnull:ptr vreg_low16 "fmov" "d");
 
 // CHECK-LABEL: {{("#)?}}vreg_low16_i8x8{{"?}}
 // CHECK: //APP
@@ -774,15 +792,15 @@ pub unsafe fn p0_bool(inp: &svbool_t, pred: &svbool_t) -> svbool_t {
 
 // CHECK-LABEL: {{("#)?}}v0_ptr{{"?}}
 // CHECK: //APP
-// CHECK: fmov s0, s0
+// CHECK: fmov d0, d0
 // CHECK: //NO_APP
-check_reg!(v0_ptr ptr "s0" "fmov");
+check_reg!(v0_ptr ptr "d0" "fmov");
 
 // CHECK-LABEL: {{("#)?}}v0_nonnull{{"?}}
 // CHECK: //APP
-// CHECK: fmov s0, s0
+// CHECK: fmov d0, d0
 // CHECK: //NO_APP
-check_reg!(v0_nonnull nonnull:ptr "s0" "fmov");
+check_reg!(v0_nonnull nonnull:ptr "d0" "fmov");
 
 // CHECK-LABEL: {{("#)?}}v0_i8x8{{"?}}
 // CHECK: //APP
