@@ -60,6 +60,12 @@ macro_rules! check {
     ($func:ident $in_ty:ident:$out_ty:ident $class:ident $mov:literal) => {
         #[no_mangle]
         pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " {}, {}"),
+                lateout($class) _uninit,
+                in($class) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(concat!($mov, " {}, {}"), lateout($class) y, in($class) x);
             y
@@ -74,6 +80,12 @@ macro_rules! check_reg {
     ($func:ident $in_ty:ident:$out_ty:ident $reg:tt $mov:literal) => {
         #[no_mangle]
         pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " ", $reg, ", ", $reg),
+                lateout($reg) _uninit,
+                in($reg) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(concat!($mov, " ", $reg, ", ", $reg), lateout($reg) y, in($reg) x);
             y
@@ -235,6 +247,12 @@ check!(xmm_reg_f64 f64 xmm_reg "movaps");
 // CHECK: #NO_APP
 check!(xmm_reg_f128 f128 xmm_reg "movaps");
 
+// CHECK-LABEL: xmm_reg_i128:
+// CHECK: #APP
+// CHECK: movaps xmm{{[0-9]+}}, xmm{{[0-9]+}}
+// CHECK: #NO_APP
+check!(xmm_reg_i128 i128 xmm_reg "movaps");
+
 // CHECK-LABEL: xmm_reg_ptr:
 // CHECK: #APP
 // CHECK: movaps xmm{{[0-9]+}}, xmm{{[0-9]+}}
@@ -324,6 +342,12 @@ check!(ymm_reg_f64 f64 ymm_reg "vmovaps");
 // CHECK: vmovaps ymm{{[0-9]+}}, ymm{{[0-9]+}}
 // CHECK: #NO_APP
 check!(ymm_reg_f128 f128 ymm_reg "vmovaps");
+
+// CHECK-LABEL: ymm_reg_i128:
+// CHECK: #APP
+// CHECK: vmovaps ymm{{[0-9]+}}, ymm{{[0-9]+}}
+// CHECK: #NO_APP
+check!(ymm_reg_i128 i128 ymm_reg "vmovaps");
 
 // CHECK-LABEL: ymm_reg_ptr:
 // CHECK: #APP
@@ -456,6 +480,12 @@ check!(zmm_reg_f64 f64 zmm_reg "vmovaps");
 // CHECK: vmovaps zmm{{[0-9]+}}, zmm{{[0-9]+}}
 // CHECK: #NO_APP
 check!(zmm_reg_f128 f128 zmm_reg "vmovaps");
+
+// CHECK-LABEL: zmm_reg_i128:
+// CHECK: #APP
+// CHECK: vmovaps zmm{{[0-9]+}}, zmm{{[0-9]+}}
+// CHECK: #NO_APP
+check!(zmm_reg_i128 i128 zmm_reg "vmovaps");
 
 // CHECK-LABEL: zmm_reg_ptr:
 // CHECK: #APP
@@ -681,6 +711,12 @@ check_reg!(eax_ptr ptr "eax" "mov");
 // CHECK: #NO_APP
 check_reg!(eax_nonnull nonnull:ptr "eax" "mov");
 
+// CHECK-LABEL: al_byte:
+// CHECK: #APP
+// CHECK: mov al, al
+// CHECK: #NO_APP
+check_reg!(al_byte i8 "al" "mov");
+
 // i686-LABEL: ah_byte:
 // i686: #APP
 // i686: mov ah, ah
@@ -723,6 +759,12 @@ check_reg!(xmm0_f64 f64 "xmm0" "movaps");
 // CHECK: movaps xmm0, xmm0
 // CHECK: #NO_APP
 check_reg!(xmm0_f128 f128 "xmm0" "movaps");
+
+// CHECK-LABEL: xmm0_i128:
+// CHECK: #APP
+// CHECK: movaps xmm0, xmm0
+// CHECK: #NO_APP
+check_reg!(xmm0_i128 i128 "xmm0" "movaps");
 
 // CHECK-LABEL: xmm0_ptr:
 // CHECK: #APP
@@ -813,6 +855,12 @@ check_reg!(ymm0_f64 f64 "ymm0" "vmovaps");
 // CHECK: vmovaps ymm0, ymm0
 // CHECK: #NO_APP
 check_reg!(ymm0_f128 f128 "ymm0" "vmovaps");
+
+// CHECK-LABEL: ymm0_i128:
+// CHECK: #APP
+// CHECK: vmovaps ymm0, ymm0
+// CHECK: #NO_APP
+check_reg!(ymm0_i128 i128 "ymm0" "vmovaps");
 
 // CHECK-LABEL: ymm0_ptr:
 // CHECK: #APP
@@ -945,6 +993,12 @@ check_reg!(zmm0_f64 f64 "zmm0" "vmovaps");
 // CHECK: vmovaps zmm0, zmm0
 // CHECK: #NO_APP
 check_reg!(zmm0_f128 f128 "zmm0" "vmovaps");
+
+// CHECK-LABEL: zmm0_i128:
+// CHECK: #APP
+// CHECK: vmovaps zmm0, zmm0
+// CHECK: #NO_APP
+check_reg!(zmm0_i128 i128 "zmm0" "vmovaps");
 
 // CHECK-LABEL: zmm0_ptr:
 // CHECK: #APP

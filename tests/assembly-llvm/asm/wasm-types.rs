@@ -47,6 +47,12 @@ macro_rules! check {
     ($func:ident $in_ty:ident:$out_ty:ident $instr:literal) => {
         #[no_mangle]
         pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!("local.get {}\n", $instr, "\nlocal.set {}"),
+                in(local) MaybeUninit::<$in_ty>::uninit(),
+                out(local) _uninit
+            );
             let y;
             asm!(concat!("local.get {}\n", $instr, "\nlocal.set {}"), in(local) x, out(local) y);
             y

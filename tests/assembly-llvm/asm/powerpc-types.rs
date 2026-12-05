@@ -36,7 +36,7 @@
 //@ compile-flags: -Zmerge-functions=disabled -Copt-level=3
 //@ compile-flags: --check-cfg=cfg(altivec,vsx,power9,power9be)
 
-#![feature(no_core, f16)]
+#![feature(asm_nonnull_inputs, no_core, f16)]
 #![cfg_attr(vsx, feature(f128))]
 #![crate_type = "rlib"]
 #![no_core]
@@ -46,6 +46,9 @@
 extern crate minicore;
 use minicore::simd::*;
 use minicore::*;
+
+type ptr = *const u8;
+type nonnull = NonNull<u8>;
 
 #[cfg_attr(powerpc64, cfg(not(target_arch = "powerpc64")))]
 #[cfg_attr(not(powerpc64), cfg(target_arch = "powerpc64"))]
@@ -143,27 +146,49 @@ pub extern "C" fn f64_to_f16(x: f64) -> f16 {
     res
 }
 
-macro_rules! check { ($func:ident, $ty:ty, $class:ident, $mov:literal) => {
-    #[unsafe(no_mangle)]
-    // FIXME(f128): Replace `&$ty` with `$ty` once
-    // https://github.com/llvm/llvm-project/issues/213355 is fixed.
-    pub unsafe fn $func(x: &$ty) -> $ty {
-        let y;
-        asm!(concat!($mov," {}, {}"), out($class) y, in($class) *x);
-        y
-    }
-};}
+macro_rules! check {
+    ($func:ident, $ty:ty, $class:ident, $mov:literal) => {
+        check!($func, $ty:$ty, $class, $mov);
+    };
+    ($func:ident, $in_ty:ty:$out_ty:ty, $class:ident, $mov:literal) => {
+        #[unsafe(no_mangle)]
+        // FIXME(f128): Replace `&$in_ty` with `$in_ty` once
+        // https://github.com/llvm/llvm-project/issues/213355 is fixed.
+        pub unsafe fn $func(x: &$in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov," {}, {}"),
+                out($class) _uninit,
+                in($class) MaybeUninit::<$in_ty>::uninit()
+            );
+            let y;
+            asm!(concat!($mov," {}, {}"), out($class) y, in($class) *x);
+            y
+        }
+    };
+}
 
-macro_rules! check_reg { ($func:ident, $ty:ty, $rego:tt, $regc:tt, $mov:literal) => {
-    #[unsafe(no_mangle)]
-    // FIXME(f128): Replace `&$ty` with `$ty` once
-    // https://github.com/llvm/llvm-project/issues/213355 is fixed.
-    pub unsafe fn $func(x: &$ty) -> $ty {
-        let y;
-        asm!(concat!($mov, " ", $rego, ", ", $rego), lateout($regc) y, in($regc) *x);
-        y
-    }
-};}
+macro_rules! check_reg {
+    ($func:ident, $ty:ty, $rego:tt, $regc:tt, $mov:literal) => {
+        check_reg!($func, $ty:$ty, $rego, $regc, $mov);
+    };
+    ($func:ident, $in_ty:ty:$out_ty:ty, $rego:tt, $regc:tt, $mov:literal) => {
+        #[unsafe(no_mangle)]
+        // FIXME(f128): Replace `&$in_ty` with `$in_ty` once
+        // https://github.com/llvm/llvm-project/issues/213355 is fixed.
+        pub unsafe fn $func(x: &$in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " ", $rego, ", ", $rego),
+                lateout($regc) _uninit,
+                in($regc) MaybeUninit::<$in_ty>::uninit()
+            );
+            let y;
+            asm!(concat!($mov, " ", $rego, ", ", $rego), lateout($regc) y, in($regc) *x);
+            y
+        }
+    };
+}
 
 // CHECK-LABEL: reg_i8:
 // CHECK: #APP
@@ -182,6 +207,18 @@ check!(reg_i16, i16, reg, "mr");
 // CHECK: mr {{[0-9]+}}, {{[0-9]+}}
 // CHECK: #NO_APP
 check!(reg_i32, i32, reg, "mr");
+
+// CHECK-LABEL: reg_ptr:
+// CHECK: #APP
+// CHECK: mr {{[0-9]+}}, {{[0-9]+}}
+// CHECK: #NO_APP
+check!(reg_ptr, ptr, reg, "mr");
+
+// CHECK-LABEL: reg_nonnull:
+// CHECK: #APP
+// CHECK: mr {{[0-9]+}}, {{[0-9]+}}
+// CHECK: #NO_APP
+check!(reg_nonnull, nonnull:ptr, reg, "mr");
 
 // powerpc64-LABEL: reg_i64:
 // powerpc64: #APP
@@ -207,6 +244,18 @@ check!(reg_i16_nz, i16, reg_nonzero, "mr");
 // CHECK: mr {{[0-9]+}}, {{[0-9]+}}
 // CHECK: #NO_APP
 check!(reg_i32_nz, i32, reg_nonzero, "mr");
+
+// CHECK-LABEL: reg_ptr_nz:
+// CHECK: #APP
+// CHECK: mr {{[0-9]+}}, {{[0-9]+}}
+// CHECK: #NO_APP
+check!(reg_ptr_nz, ptr, reg_nonzero, "mr");
+
+// CHECK-LABEL: reg_nonnull_nz:
+// CHECK: #APP
+// CHECK: mr {{[0-9]+}}, {{[0-9]+}}
+// CHECK: #NO_APP
+check!(reg_nonnull_nz, nonnull:ptr, reg_nonzero, "mr");
 
 // powerpc64-LABEL: reg_i64_nz:
 // powerpc64: #APP
@@ -399,6 +448,18 @@ check_reg!(reg_i16_r0, i16, "0", "0", "mr");
 // CHECK: #NO_APP
 check_reg!(reg_i32_r0, i32, "0", "0", "mr");
 
+// CHECK-LABEL: reg_ptr_r0:
+// CHECK: #APP
+// CHECK: mr 0, 0
+// CHECK: #NO_APP
+check_reg!(reg_ptr_r0, ptr, "0", "0", "mr");
+
+// CHECK-LABEL: reg_nonnull_r0:
+// CHECK: #APP
+// CHECK: mr 0, 0
+// CHECK: #NO_APP
+check_reg!(reg_nonnull_r0, nonnull:ptr, "0", "0", "mr");
+
 // powerpc64-LABEL: reg_i64_r0:
 // powerpc64: #APP
 // powerpc64: mr 0, 0
@@ -423,6 +484,18 @@ check_reg!(reg_i16_r18, i16, "18", "18", "mr");
 // CHECK: mr 18, 18
 // CHECK: #NO_APP
 check_reg!(reg_i32_r18, i32, "18", "18", "mr");
+
+// CHECK-LABEL: reg_ptr_r18:
+// CHECK: #APP
+// CHECK: mr 18, 18
+// CHECK: #NO_APP
+check_reg!(reg_ptr_r18, ptr, "18", "18", "mr");
+
+// CHECK-LABEL: reg_nonnull_r18:
+// CHECK: #APP
+// CHECK: mr 18, 18
+// CHECK: #NO_APP
+check_reg!(reg_nonnull_r18, nonnull:ptr, "18", "18", "mr");
 
 // powerpc64-LABEL: reg_i64_r18:
 // powerpc64: #APP

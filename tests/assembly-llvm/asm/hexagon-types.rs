@@ -1,7 +1,9 @@
+//@ revisions: hvx64 hvx128
 //@ add-minicore
 //@ assembly-output: emit-asm
 //@ compile-flags: --target hexagon-unknown-linux-musl
-//@ compile-flags: -C target-feature=+hvx-length128b
+//@[hvx64] compile-flags: -C target-feature=-hvx-length128b,+hvx-length64b
+//@[hvx128] compile-flags: -C target-feature=+hvx-length128b
 //@ compile-flags: -Zmerge-functions=disabled
 //@ needs-llvm-components: hexagon
 
@@ -17,8 +19,14 @@ use minicore::*;
 type ptr = *const i32;
 type nonnull = NonNull<u8>;
 
-type i32x32 = Simd<i32, 32>; // 1024-bit HVX vector (128B mode)
-type i32x64 = Simd<i32, 64>; // 2048-bit HVX vector pair (128B mode)
+#[cfg(hvx64)]
+type HvxVector = Simd<i32, 16>;
+#[cfg(hvx128)]
+type HvxVector = Simd<i32, 32>;
+#[cfg(hvx64)]
+type HvxPair = Simd<i32, 32>;
+#[cfg(hvx128)]
+type HvxPair = Simd<i32, 64>;
 
 extern "C" {
     fn extern_func();
@@ -32,6 +40,8 @@ macro_rules! check {
     ($func:ident $in_ty:ident:$out_ty:ident $class:ident) => {
         #[no_mangle]
         pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!("{} = {}", out($class) _uninit, in($class) MaybeUninit::<$in_ty>::uninit());
             let y;
             asm!("{} = {}", out($class) y, in($class) x);
             y
@@ -46,6 +56,12 @@ macro_rules! check_reg {
     ($func:ident $in_ty:ident:$out_ty:ident $reg:tt) => {
         #[no_mangle]
         pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($reg, " = ", $reg),
+                lateout($reg) _uninit,
+                in($reg) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(concat!($reg, " = ", $reg), lateout($reg) y, in($reg) x);
             y
@@ -190,28 +206,28 @@ check_reg!(r1_0_f64 f64 "r1:0");
 
 // ===== HVX vector register (vreg) tests =====
 
-// CHECK-LABEL: vreg_i32x32:
+// CHECK-LABEL: vreg_vector:
 // CHECK: InlineAsm Start
 // CHECK: v{{[0-9]+}} = v{{[0-9]+}}
 // CHECK: InlineAsm End
-check!(vreg_i32x32 i32x32 vreg);
+check!(vreg_vector HvxVector vreg);
 
-// CHECK-LABEL: v0_i32x32:
+// CHECK-LABEL: v0_vector:
 // CHECK: InlineAsm Start
 // CHECK: v0 = v0
 // CHECK: InlineAsm End
-check_reg!(v0_i32x32 i32x32 "v0");
+check_reg!(v0_vector HvxVector "v0");
 
 // ===== HVX vector pair (vreg_pair) tests =====
 
-// CHECK-LABEL: vreg_pair_i32x64:
+// CHECK-LABEL: vreg_pair_vector:
 // CHECK: InlineAsm Start
 // CHECK: v{{[0-9]+}}:{{[0-9]+}} = vcombine(r{{[0-9]+}},r{{[0-9]+}})
 // CHECK: InlineAsm End
-check!(vreg_pair_i32x64 i32x64 vreg_pair);
+check!(vreg_pair_vector HvxPair vreg_pair);
 
-// CHECK-LABEL: v1_0_i32x64:
+// CHECK-LABEL: v1_0_vector:
 // CHECK: InlineAsm Start
 // CHECK: v1:0 = vcombine(r1,r0)
 // CHECK: InlineAsm End
-check_reg!(v1_0_i32x64 i32x64 "v1:0");
+check_reg!(v1_0_vector HvxPair "v1:0");

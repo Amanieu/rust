@@ -1,9 +1,10 @@
 //@ add-minicore
 //@ assembly-output: emit-asm
+//@ compile-flags: -Zmerge-functions=disabled
 //@ compile-flags: --target msp430-none-elf
 //@ needs-llvm-components: msp430
 
-#![feature(no_core, asm_experimental_arch)]
+#![feature(asm_nonnull_inputs, no_core, asm_experimental_arch)]
 #![crate_type = "rlib"]
 #![no_core]
 #![allow(non_camel_case_types)]
@@ -12,11 +13,17 @@ extern crate minicore;
 use minicore::*;
 
 type ptr = *const i16;
+type nonnull = NonNull<i16>;
 
 macro_rules! check {
     ($func:ident $ty:ident $class:ident) => {
+        check!($func $ty:$ty $class);
+    };
+    ($func:ident $in_ty:ident:$out_ty:ident $class:ident) => {
         #[no_mangle]
-        pub unsafe fn $func(x: $ty) -> $ty {
+        pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!("mov {}, {}", lateout($class) _uninit, in($class) MaybeUninit::<$in_ty>::uninit());
             let y;
             asm!("mov {}, {}", lateout($class) y, in($class) x);
             y
@@ -28,6 +35,8 @@ macro_rules! checkb {
     ($func:ident $ty:ident $class:ident) => {
         #[no_mangle]
         pub unsafe fn $func(x: $ty) -> $ty {
+            let _uninit: MaybeUninit<$ty>;
+            asm!("mov.b {}, {}", lateout($class) _uninit, in($class) MaybeUninit::<$ty>::uninit());
             let y;
             asm!("mov.b {}, {}", lateout($class) y, in($class) x);
             y
@@ -37,8 +46,17 @@ macro_rules! checkb {
 
 macro_rules! check_reg {
     ($func:ident $ty:ident $reg:tt) => {
+        check_reg!($func $ty:$ty $reg);
+    };
+    ($func:ident $in_ty:ident:$out_ty:ident $reg:tt) => {
         #[no_mangle]
-        pub unsafe fn $func(x: $ty) -> $ty {
+        pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!("mov ", $reg, ", ", $reg),
+                lateout($reg) _uninit,
+                in($reg) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(concat!("mov ", $reg, ", ", $reg), lateout($reg) y, in($reg) x);
             y
@@ -50,6 +68,12 @@ macro_rules! check_regb {
     ($func:ident $ty:ident $reg:tt) => {
         #[no_mangle]
         pub unsafe fn $func(x: $ty) -> $ty {
+            let _uninit: MaybeUninit<$ty>;
+            asm!(
+                concat!("mov.b ", $reg, ", ", $reg),
+                lateout($reg) _uninit,
+                in($reg) MaybeUninit::<$ty>::uninit()
+            );
             let y;
             asm!(concat!("mov.b ", $reg, ", ", $reg), lateout($reg) y, in($reg) x);
             y
@@ -116,6 +140,18 @@ check!(reg_i8 i8 reg);
 // CHECK: ;NO_APP
 check!(reg_i16 i16 reg);
 
+// CHECK-LABEL: reg_ptr:
+// CHECK: ;APP
+// CHECK: mov r{{[0-9]+}}, r{{[0-9]+}}
+// CHECK: ;NO_APP
+check!(reg_ptr ptr reg);
+
+// CHECK-LABEL: reg_nonnull:
+// CHECK: ;APP
+// CHECK: mov r{{[0-9]+}}, r{{[0-9]+}}
+// CHECK: ;NO_APP
+check!(reg_nonnull nonnull:ptr reg);
+
 // CHECK-LABEL: reg_i8b:
 // CHECK: ;APP
 // CHECK: mov.b r{{[0-9]+}}, r{{[0-9]+}}
@@ -133,6 +169,18 @@ check_reg!(r5_i8 i8 "r5");
 // CHECK: mov r5, r5
 // CHECK: ;NO_APP
 check_reg!(r5_i16 i16 "r5");
+
+// CHECK-LABEL: r5_ptr:
+// CHECK: ;APP
+// CHECK: mov r5, r5
+// CHECK: ;NO_APP
+check_reg!(r5_ptr ptr "r5");
+
+// CHECK-LABEL: r5_nonnull:
+// CHECK: ;APP
+// CHECK: mov r5, r5
+// CHECK: ;NO_APP
+check_reg!(r5_nonnull nonnull:ptr "r5");
 
 // CHECK-LABEL: r5_i8b:
 // CHECK: ;APP

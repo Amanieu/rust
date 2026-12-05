@@ -110,6 +110,12 @@ macro_rules! check {
     ($func:ident, $in_ty:ty:$out_ty:ty, $class:ident, $mov:literal) => {
         #[unsafe(no_mangle)]
         pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov," {}, {}"),
+                out($class) _uninit,
+                in($class) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(concat!($mov," {}, {}"), out($class) y, in($class) x);
             y
@@ -124,6 +130,12 @@ macro_rules! check_reg {
     ($func:ident, $in_ty:ty:$out_ty:ty, $reg:tt, $mov:literal) => {
         #[unsafe(no_mangle)]
         pub unsafe fn $func(x: $in_ty) -> $out_ty {
+            let _uninit: MaybeUninit<$out_ty>;
+            asm!(
+                concat!($mov, " ", $reg, ", ", $reg),
+                lateout($reg) _uninit,
+                in($reg) MaybeUninit::<$in_ty>::uninit()
+            );
             let y;
             asm!(concat!($mov, " ", $reg, ", ", $reg), lateout($reg) y, in($reg) x);
             y
@@ -317,6 +329,13 @@ check_reg!(r8_nonnull, nonnull:ptr, "$8", "move");
 // CHECK: #NO_APP
 check_reg!(r8_i32, i32, "$8", "move");
 
+// mips64-LABEL: r8_i64:
+// mips64: #APP
+// mips64: move $8, $8
+// mips64: #NO_APP
+#[cfg(mips64)]
+check_reg!(r8_i64, i64, "$8", "move");
+
 // CHECK-LABEL: r8_f16:
 // CHECK: #APP
 // CHECK: move $8, $8
@@ -328,6 +347,13 @@ check_reg!(r8_f16, f16, "$8", "move");
 // CHECK: move $8, $8
 // CHECK: #NO_APP
 check_reg!(r8_f32, f32, "$8", "move");
+
+// mips64-LABEL: r8_f64:
+// mips64: #APP
+// mips64: move $8, $8
+// mips64: #NO_APP
+#[cfg(mips64)]
+check_reg!(r8_f64, f64, "$8", "move");
 
 // CHECK-LABEL: r8_i8:
 // CHECK: #APP
